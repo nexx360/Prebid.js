@@ -1,25 +1,26 @@
 import {
   deepAccess,
+  generateUUID,
+  getBidIdParameter,
+  isArray,
+  isGptPubadsDefined,
+  isNumber,
   logWarn,
   parseQueryStringParameters,
-  triggerPixel,
-  generateUUID,
-  isArray,
-  isNumber,
   parseSizesInput,
-  getBidIdParameter,
-  isGptPubadsDefined
+  triggerPixel,
+  getWindowTop,
 } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getStorageManager } from '../src/storageManager.js';
-import sha1 from 'crypto-js/sha1';
 import { isSlotMatchingAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
+import { getPageTargetingMap, getSlotTargetingMap } from '../src/utils/gptTargeting.js';
 
 const BIDDER_CODE = 'relaido';
 const BIDDER_DOMAIN = 'api.relaido.jp';
-const ADAPTER_VERSION = '1.2.2';
+const ADAPTER_VERSION = '1.2.3';
 const DEFAULT_TTL = 300;
 const UUID_KEY = 'relaido_uuid';
 
@@ -79,10 +80,6 @@ function buildRequests(validBidRequests, bidderRequest) {
       bidder = bidRequest.bidder;
     }
 
-    if (!bidder) {
-      bidder = bidRequest.bidder;
-    }
-
     if (!count) {
       count = bidRequest.bidRequestsCount;
     }
@@ -121,7 +118,6 @@ function buildRequests(validBidRequests, bidderRequest) {
     pv: '$prebid.version$',
     imuid: null,
     canonical_url: canonicalUrl,
-    canonical_url_hash: getCanonicalUrlHash(canonicalUrl),
     ref: bidderRequest.refererInfo.page
   });
 
@@ -290,7 +286,7 @@ function isVideoValid(bid) {
 }
 
 function getUuid() {
-  const id = storage.getCookie(UUID_KEY)
+  const id = storage.getCookie(UUID_KEY);
   if (id) return id;
   const newId = generateUUID();
   storage.setCookie(UUID_KEY, newId);
@@ -299,7 +295,7 @@ function getUuid() {
 
 function getOgUrl() {
   try {
-    const ogURLElement = window.top.document.querySelector('meta[property="og:url"]');
+    const ogURLElement = getWindowTop().document.querySelector('meta[property="og:url"]');
     return ogURLElement ? ogURLElement.content : null;
   } catch (e) {
     const ogURLElement = document.querySelector('meta[property="og:url"]');
@@ -312,10 +308,6 @@ function getCanonicalUrl(canonicalUrl, isOgUrlOption) {
     return (isOgUrlOption) ? getOgUrl() : null;
   }
   return canonicalUrl;
-}
-
-function getCanonicalUrlHash(canonicalUrl) {
-  return (canonicalUrl) ? sha1(canonicalUrl).toString() : null;
 }
 
 function hasBannerMediaType(bid) {
@@ -369,19 +361,11 @@ function getTargeting(bidRequest) {
   const targetings = {};
   const pubads = getPubads();
   if (pubads) {
-    const keys = pubads.getTargetingKeys();
-    for (const key of keys) {
-      const values = pubads.getTargeting(key);
-      targetings[key] = values;
-    }
+    Object.assign(targetings, getPageTargetingMap());
   }
   const adUnitSlot = getAdUnit(bidRequest.adUnitCode);
   if (adUnitSlot) {
-    const keys = adUnitSlot.getTargetingKeys();
-    for (const key of keys) {
-      const values = adUnitSlot.getTargeting(key);
-      targetings[key] = values;
-    }
+    Object.assign(targetings, getSlotTargetingMap(adUnitSlot));
   }
   return targetings;
 }
@@ -412,6 +396,6 @@ export const spec = {
   getUserSyncs: getUserSyncs,
   onBidWon,
   onTimeout
-}
+};
 
 registerBidder(spec);

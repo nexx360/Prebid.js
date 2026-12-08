@@ -1,13 +1,9 @@
 import { expect } from 'chai';
-import * as utils from 'src/utils.js';
+import { getWindowTop } from 'src/utils.js';
 import { spec, acceptPostMessage, getStorageData, setStorageData } from 'modules/trionBidAdapter.js';
-import { deepClone } from 'src/utils.js';
+
 import { getGlobal } from '../../../src/prebidGlobal.js';
 
-const CONSTANTS = require('src/constants.js');
-const adloader = require('src/adloader');
-
-const PLACEMENT_CODE = 'ad-tag';
 const BID_REQUEST_BASE_URL = 'https://in-appadvertising.com/api/bidRequest';
 
 const TRION_BID = {
@@ -53,23 +49,21 @@ const TRION_BID_RESPONSE = {
 const getPublisherUrl = function () {
   var url = null;
   try {
-    if (window.top === window) {
+    if (getWindowTop() === window) {
       url = window.location.href;
     } else {
       try {
-        url = window.top.location.href;
+        url = getWindowTop().location.href;
       } catch (e) {
         url = document.referrer;
       }
     }
   } catch (e) {
   }
-  return url
+  return url;
 };
 
 describe('Trion adapter tests', function () {
-  let adapter;
-
   beforeEach(function () {
     // adapter = trionAdapter.createNew();
     getGlobal().bidderSettings = {

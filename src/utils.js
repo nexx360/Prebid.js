@@ -2,14 +2,15 @@ import { config } from './config.js';
 
 import { PbPromise } from './utils/promise.js';
 import deepAccess from 'dlv/index.js';
-import { isArray, isFn, isStr, isPlainObject } from './utils/objects.js';
+import { isArray, isFn, isPlainObject, isStr } from './utils/objects.js';
 import * as logging from './utils/logging.js';
 import * as debug from './utils/debug.js';
 
 export { deepAccess };
 export { dset as deepSetValue } from 'dset';
-export * from './utils/objects.js'
+export * from './utils/objects.js';
 export { getWinDimensions, resetWinDimensions, getScreenOrientation } from './utils/winDimensions.js';
+export { compressDataWithGZip, isGzipCompressionSupported } from './utils/gzip.js';
 
 // many tests stub out these methods, which does not work if we use `export from` - hence the roundabout rebinding
 export const logInfo = logging.logInfo;
@@ -18,28 +19,6 @@ export const logError = logging.logError;
 export const logMessage = logging.logMessage;
 export const prefixLog = logging.prefixLog;
 export const debugTurnedOn = debug.debugTurnedOn;
-
-// this allows stubbing of utility functions that are used internally by other utility functions
-export const internal = {
-  checkCookieSupport,
-  createTrackPixelIframeHtml,
-  getWindowSelf,
-  getWindowTop,
-  canAccessWindowTop,
-  getWindowLocation,
-  insertUserSyncIframe,
-  insertElement,
-  isFn,
-  triggerPixel,
-  logError,
-  logWarn,
-  logMessage,
-  logInfo,
-  parseQS,
-  formatQS,
-  deepEqual,
-  runBackgroundTask,
-};
 
 const prebidInternal = {};
 /**
@@ -60,7 +39,7 @@ var getIncrementalInteger = (function () {
 
 // generate a random string (to be used as a dynamic JSONP callback)
 export function getUniqueIdentifierStr() {
-  return getIncrementalInteger() + Math.random().toString(16).substr(2);
+  return getIncrementalInteger() + Math.random().toString(16).substring(2);
 }
 
 /**
@@ -70,6 +49,9 @@ export function getUniqueIdentifierStr() {
  * https://gist.github.com/jed/982883 via node-uuid
  */
 export function generateUUID(placeholder) {
+  if (!placeholder && window.crypto?.randomUUID) {
+    return window.crypto.randomUUID();
+  }
   return placeholder
     ? (placeholder ^ _getRandomData() >> placeholder / 4).toString(16)
     : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, generateUUID);
@@ -124,10 +106,10 @@ export function sizesToSizeTuples(sizes) {
       .split(/\s*,\s*/)
       .map(sz => sz.match(/^(\d+)x(\d+)$/i))
       .filter(match => match)
-      .map(([_, w, h]) => [parseInt(w, 10), parseInt(h, 10)])
+      .map(([_, w, h]) => [parseInt(w, 10), parseInt(h, 10)]);
   } else if (Array.isArray(sizes)) {
     if (isValidGPTSingleSize(sizes)) {
-      return [sizes]
+      return [sizes];
     }
     return sizes.filter(isValidGPTSingleSize);
   }
@@ -144,7 +126,7 @@ export function parseSizesInput(sizeObj) {
 }
 
 export function sizeTupleToSizeString(size) {
-  return size[0] + 'x' + size[1]
+  return size[0] + 'x' + size[1];
 }
 
 // Parse a GPT style single size array, (i.e [300, 250])
@@ -163,7 +145,7 @@ export function sizeTupleToRtbSize(size) {
 // into OpenRTB-compatible (imp.banner.w/h, imp.banner.format.w/h, imp.video.w/h) object(i.e. {w:300, h:250})
 export function parseGPTSingleSizeArrayToRtbSize(singleSize) {
   if (isValidGPTSingleSize(singleSize)) {
-    return sizeTupleToRtbSize(singleSize)
+    return sizeTupleToRtbSize(singleSize);
   }
 }
 
@@ -172,8 +154,28 @@ function isValidGPTSingleSize(singleSize) {
   return isArray(singleSize) && singleSize.length === 2 && (!isNaN(singleSize[0]) && !isNaN(singleSize[1]));
 }
 
-export function getWindowTop() {
-  return window.top;
+/**
+ * The top window of `win`'s frame tree.
+ */
+export function getWindowTop(win = window) {
+  // eslint-disable-next-line prebid/no-window-top
+  return win.top;
+}
+
+/**
+ * `win`'s parent window. Like `window.top.parent`, the parent of the top window is itself.
+ */
+export function getParentWindow(win) {
+  // eslint-disable-next-line prebid/no-window-top
+  return win === getWindowTop(win) ? win : win.parent;
+}
+
+/**
+ * The element embedding `win`, or null for the top window.
+ */
+export function getFrameElement(win) {
+  // eslint-disable-next-line prebid/no-window-top
+  return win === getWindowTop(win) ? null : win.frameElement;
 }
 
 export function getWindowSelf() {
@@ -190,7 +192,7 @@ export function getDocument() {
 
 export function canAccessWindowTop() {
   try {
-    if (internal.getWindowTop().location.href) {
+    if (getWindowTop().location.href) {
       return true;
     }
   } catch (e) {
@@ -207,7 +209,7 @@ export function getFallbackWindow(win) {
   if (win) {
     return win;
   }
-  return canAccessWindowTop() ? internal.getWindowTop() : internal.getWindowSelf();
+  return canAccessWindowTop() ? getWindowTop() : getWindowSelf();
 }
 
 export const createIframe = (() => {
@@ -220,26 +222,28 @@ export const createIframe = (() => {
     scrolling: 'no',
     frameBorder: '0',
     allowtransparency: 'true'
-  }
+  };
   return (doc, attrs, style = {}) => {
     const f = doc.createElement('iframe');
     Object.assign(f, Object.assign({}, DEFAULTS, attrs));
     Object.assign(f.style, style);
     return f;
-  }
+  };
 })();
 
-export function createInvisibleIframe() {
-  return createIframe(document, {
+export function createInvisibleIframe(doc = document, attrs = {}, style = {}) {
+  return createIframe(doc, {
     id: getUniqueIdentifierStr(),
     width: 0,
     height: 0,
-    src: 'about:blank'
+    src: 'about:blank',
+    ...attrs
   }, {
     display: 'none',
     height: '0px',
     width: '0px',
-    border: '0px'
+    border: '0px',
+    ...style
   });
 }
 
@@ -299,7 +303,7 @@ export function contains(a, obj) {
  */
 export function _map(object, callback) {
   if (isFn(object?.map)) return object.map(callback);
-  return Object.entries(object || {}).map(([k, v]) => callback(v, k, object))
+  return Object.entries(object || {}).map(([k, v]) => callback(v, k, object));
 }
 
 /*
@@ -356,39 +360,42 @@ export function waitForElementToLoad(element, timeout) {
 }
 
 /**
- * Inserts an image pixel with the specified `url` for cookie sync
- * @param {string} url URL string of the image pixel to load
- * @param  {function} [done] an optional exit callback, used when this usersync pixel is added during an async process
- * @param  {Number} [timeout] an optional timeout in milliseconds for the image to load before calling `done`
+ * Fires a fire-and-forget request for `url` on the background task queue (a keepalive fetch, falling
+ * back to an image pixel) for cookie sync and similar best-effort pixels.
+ * @param {string} url URL string to request
+ * @param {string} [credentials='include'] fetch credentials mode (e.g. `'include'`, `'omit'`); pass
+ *   `'omit'` for a cookieless request — the image fallback (which cannot omit cookies) is then skipped.
  */
 
-export function politeTriggerPixel(url) {
+export function politeTriggerPixel(url, credentials = 'include', immediate = false) {
   const triggerSync = () => {
+    // eslint-disable-next-line no-restricted-properties
     if (window.fetch && window.Request) {
       try {
         const request = new Request(url, {
           method: 'GET',
           mode: 'no-cors',
-          credentials: 'include',
+          credentials,
           keepalive: true
         });
-        window.fetch(request).catch(() => triggerPixel(url));
+        // eslint-disable-next-line no-restricted-properties
+        window.fetch(request).catch(() => { if (credentials !== 'omit') triggerPixel(url); });
         return;
       } catch (e) {}
     }
-    triggerPixel(url);
+    if (credentials !== 'omit') triggerPixel(url);
   };
 
-  runBackgroundTask(triggerSync);
-}
-
-export function politeInsertUserSyncIframe(url) {
-  runBackgroundTask(() => insertUserSyncIframe(url));
+  if (immediate) {
+    triggerSync();
+  } else {
+    runBackgroundTask(triggerSync);
+  }
 }
 
 export function triggerPixel(url, done, timeout) {
   const img = new Image();
-  if (done && internal.isFn(done)) {
+  if (done && isFn(done)) {
     waitForElementToLoad(img, timeout).then(done);
   }
   img.src = url;
@@ -421,30 +428,13 @@ export function insertHtmlIntoIframe(htmlCode) {
     return;
   }
   const iframe = createInvisibleIframe();
-  internal.insertElement(iframe, document, 'body');
+  insertElement(iframe, document, 'body');
 
   ((doc) => {
     doc.open();
     doc.write(htmlCode);
     doc.close();
   })(iframe.contentWindow.document);
-}
-
-/**
- * Inserts empty iframe with the specified `url` for cookie sync
- * @param  {string} url URL to be requested
- * @param  {function} [done] an optional exit callback, used when this usersync pixel is added during an async process
- * @param  {Number} [timeout] an optional timeout in milliseconds for the iframe to load before calling `done`
- */
-export function insertUserSyncIframe(url, done, timeout) {
-  const iframeHtml = internal.createTrackPixelIframeHtml(url, false, 'allow-scripts allow-same-origin');
-  const div = document.createElement('div');
-  div.innerHTML = iframeHtml;
-  const iframe = div.firstChild;
-  if (done && internal.isFn(done)) {
-    waitForElementToLoad(iframe, timeout).then(done);
-  }
-  internal.insertElement(iframe, document, 'html', true);
 }
 
 /**
@@ -464,45 +454,40 @@ export function createTrackPixelHtml(url, encode = encodeURI) {
   return img;
 };
 
+// The encodeMacroURI implementation below was written by a bot (Claude Code).
+
+// A macro name bypasses encodeURI, since its braces are emitted literally, so it is escaped against
+// this set instead. Of these, only the double quote can close the attribute value that
+// createTrackPixelHtml writes; the rest are escaped because an encoded URL is not guaranteed to end
+// up in a double-quoted attribute - in an unquoted one, whitespace and the backtick end the value
+// and `<` and `>` delimit the tag - and because none of them belong in a URI in the first place.
+// The whitespace is spelled out rather than written `\s`, which also matches non-ASCII whitespace:
+// that is left alone, so a macro name is passed through byte-for-byte where escaping is not needed.
+const HTML_UNSAFE_CHARS = /["<>`\t\n\v\f\r ]/g;
+
+// Characters encodeURI and encodeURIComponent encode differently. A macro name containing any of
+// them is not recognised as a macro, so its braces stay percent-encoded like the rest of the URL.
+// Matched with matchAll, which works on a copy; exec would advance lastIndex on this shared object
+// and carry the offset over into the next call.
+const MACRO = /\$\{([^}#$&+,/:;=?@]+)\}/g;
+
 /**
  * encodeURI, but preserves macros of the form '${MACRO}' (e.g. '${AUCTION_PRICE}')
+ *
+ * A macro's braces are emitted literally so that downstream substitution can find them. The macro
+ * name is otherwise passed through unchanged, except for the characters in HTML_UNSAFE_CHARS.
  * @param url
  * @return {string}
  */
 export function encodeMacroURI(url) {
-  const macros = Array.from(url.matchAll(/\$({[^}]+})/g)).map(match => match[1]);
-  return macros.reduce((str, macro) => {
-    return str.replace('$' + encodeURIComponent(macro), '$' + macro)
-  }, encodeURI(url))
-}
-
-/**
- * Creates a snippet of Iframe HTML that retrieves the specified `url`
- * @param  {string} url plain URL to be requested
- * @param  {string} encodeUri boolean if URL should be encoded before inserted. Defaults to true
- * @param  {string} sandbox string if provided the sandbox attribute will be included with the given value
- * @return {string}     HTML snippet that contains the iframe src = set to `url`
- */
-export function createTrackPixelIframeHtml(url, encodeUri = true, sandbox = '') {
-  if (!url) {
-    return '';
+  let encoded = '';
+  let from = 0;
+  for (const match of url.matchAll(MACRO)) {
+    encoded += encodeURI(url.slice(from, match.index)) +
+      '${' + match[1].replace(HTML_UNSAFE_CHARS, encodeURIComponent) + '}';
+    from = match.index + match[0].length;
   }
-  if (encodeUri) {
-    url = encodeURI(url);
-  }
-  if (sandbox) {
-    sandbox = `sandbox="${sandbox}"`;
-  }
-
-  return `<iframe ${sandbox} id="${getUniqueIdentifierStr()}"
-      frameborder="0"
-      allowtransparency="true"
-      marginheight="0" marginwidth="0"
-      width="0" hspace="0" vspace="0" height="0"
-      style="height:0px;width:0px;display:none;"
-      scrolling="no"
-      src="${url}">
-    </iframe>`;
+  return encoded + encodeURI(url.slice(from));
 }
 
 export function uniques(value, index, arry) {
@@ -518,7 +503,7 @@ export function getBidRequest(id, bidderRequests) {
     return;
   }
   return bidderRequests.flatMap(br => br.bids)
-    .find(bid => ['bidId', 'adId', 'bid_id'].some(prop => bid[prop] === id))
+    .find(bid => ['bidId', 'adId', 'bid_id'].some(prop => bid[prop] === id));
 }
 
 export function getValue(obj, key) {
@@ -545,7 +530,7 @@ export function isApnGetTagDefined() {
 
 export const sortByHighestCpm = (a, b) => {
   return b.cpm - a.cpm;
-}
+};
 
 /**
  * Fisher–Yates shuffle
@@ -575,7 +560,7 @@ export function shuffle(array) {
 
 export function inIframe() {
   try {
-    return internal.getWindowSelf() !== internal.getWindowTop();
+    return getWindowSelf() !== getWindowTop();
   } catch (e) {
     return true;
   }
@@ -589,7 +574,7 @@ export function isSafeFrameWindow() {
     return false;
   }
 
-  const ws = internal.getWindowSelf();
+  const ws = getWindowSelf();
   return !!(ws.$sf && ws.$sf.ext);
 }
 
@@ -628,7 +613,7 @@ export function replaceMacros(str, subs) {
 }
 
 export function replaceAuctionPrice(str, cpm) {
-  return replaceMacros(str, { AUCTION_PRICE: cpm })
+  return replaceMacros(str, { AUCTION_PRICE: cpm });
 }
 
 export function replaceClickThrough(str, clicktag) {
@@ -649,7 +634,7 @@ export function getPerformanceNow() {
 }
 
 /**
- * Retuns the difference between `timing.domLoading` and `timing.navigationStart`.
+ * Returns the difference between `timing.domLoading` and `timing.navigationStart`.
  * This function uses the deprecated `Performance.timing` API and should be removed in future.
  * It has not been updated yet because it is still used in some modules.
  * @deprecated
@@ -715,7 +700,7 @@ export function delayExecution(func, numRequiredCalls) {
     if (numCalls === numRequiredCalls) {
       func.apply(this, arguments);
     }
-  }
+  };
 }
 
 /**
@@ -802,7 +787,7 @@ export function unsupportedBidderMessage(adUnit, bidder) {
  * @param obj the object to clean
  */
 export function cleanObj(obj) {
-  return Object.fromEntries(Object.entries(obj).filter(([_, v]) => typeof v !== 'undefined'))
+  return Object.fromEntries(Object.entries(obj).filter(([_, v]) => typeof v !== 'undefined'));
 }
 
 /**
@@ -880,7 +865,7 @@ export function parseUrl(url, options) {
     hostname: parsed.hostname,
     port: +parsed.port,
     pathname: parsed.pathname.replace(/^(?!\/)/, '/'),
-    search: (qsAsString) ? parsed.search : internal.parseQS(parsed.search || ''),
+    search: (qsAsString) ? parsed.search : parseQS(parsed.search || ''),
     hash: (parsed.hash || '').replace(/^#/, ''),
     host: parsed.host || window.location.host
   };
@@ -891,7 +876,7 @@ export function buildUrl(obj) {
     (obj.host ||
       obj.hostname + (obj.port ? `:${obj.port}` : '')) +
     (obj.pathname || '') +
-    (obj.search ? `?${internal.formatQS(obj.search || '')}` : '') +
+    (obj.search ? `?${formatQS(obj.search || '')}` : '') +
     (obj.hash ? `#${obj.hash}` : '');
 }
 
@@ -1018,7 +1003,7 @@ export function cyrb53Hash(str, seed = 0) {
     } else {
       opB |= 0; // ensure that opB is an integer. opA will automatically be coerced.
       // floating points give us 53 bits of precision to work with plus 1 sign bit
-      // automatically handled for our convienence:
+      // automatically handled for our convenience:
       // 1. 0x003fffff /*opA & 0x000fffff*/ * 0x7fffffff /*opB*/ = 0x1fffff7fc00001
       //    0x1fffff7fc00001 < Number.MAX_SAFE_INTEGER /*0x1fffffffffffff*/
       var result = (opA & 0x003fffff) * opB;
@@ -1077,8 +1062,11 @@ export function memoize(fn, key = function (arg) { return arg; }) {
       cache.set(cacheKey, fn.apply(this, arguments));
     }
     return cache.get(cacheKey);
-  }
+  };
   memoized.clear = cache.clear.bind(cache);
+  memoized.invalidate = function () {
+    cache.delete(key.apply(this, arguments));
+  };
   return memoized;
 }
 
@@ -1093,8 +1081,10 @@ export function getUnixTimestampFromNow(timeValue = 0, timeUnit = 'd') {
   if (acceptableUnits.indexOf(timeUnit) < 0) {
     return Date.now();
   }
-  const multiplication = timeValue / (timeUnit === 'm' ? 1440 : 1);
-  return Date.now() + (timeValue && timeValue > 0 ? (1000 * 60 * 60 * 24 * multiplication) : 0);
+  const millisecondsOffset = timeUnit === 'm'
+    ? timeValue * 60 * 1000
+    : timeValue * 24 * 60 * 60 * 1000;
+  return Date.now() + (timeValue && timeValue > 0 ? millisecondsOffset : 0);
 }
 
 /**
@@ -1115,7 +1105,7 @@ export function convertObjectToArray(obj) {
  * @param {object} attributes
  */
 export function setScriptAttributes(script, attributes) {
-  Object.entries(attributes).forEach(([k, v]) => script.setAttribute(k, v))
+  Object.entries(attributes).forEach(([k, v]) => script.setAttribute(k, v));
 }
 
 /**
@@ -1167,7 +1157,7 @@ export function hasNonSerializableProperty(obj, checkedObjects = new Set()) {
       value instanceof Map ||
       value instanceof Set ||
       value instanceof Date ||
-      (value !== null && type === 'object' && value.hasOwnProperty('toJSON'))
+      (value !== null && type === 'object' && Object.prototype.hasOwnProperty.call(value, 'toJSON'))
     ) {
       return true;
     }
@@ -1226,48 +1216,6 @@ export function triggerNurlWithCpm(bid, cpm) {
       /\${AUCTION_PRICE}/,
       cpm
     );
-    triggerPixel(bid.nurl);
+    politeTriggerPixel(bid.nurl);
   }
-}
-
-// To ensure that isGzipCompressionSupported() doesn’t become an overhead, we have used memoization to cache the result after the first execution.
-// This way, even if the function is called multiple times, it will only perform the actual check once and return the cached result in subsequent calls.
-export const isGzipCompressionSupported = (function () {
-  let cachedResult; // Store the result
-
-  return function () {
-    if (cachedResult !== undefined) {
-      return cachedResult; // Return cached result if already computed
-    }
-
-    try {
-      if (typeof window.CompressionStream === 'undefined') {
-        cachedResult = false;
-      } else {
-        (() => new window.CompressionStream('gzip'))();
-        cachedResult = true;
-      }
-    } catch (error) {
-      cachedResult = false;
-    }
-
-    return cachedResult;
-  };
-})();
-
-// Make sure to use isGzipCompressionSupported before calling this function
-export async function compressDataWithGZip(data) {
-  if (typeof data !== 'string') { // TextEncoder (below) expects a string
-    data = JSON.stringify(data);
-  }
-
-  const encoder = new TextEncoder();
-  const encodedData = encoder.encode(data);
-  const compressedStream = new Blob([encodedData])
-    .stream()
-    .pipeThrough(new window.CompressionStream('gzip'));
-
-  const compressedBlob = await new Response(compressedStream).blob();
-  const compressedArrayBuffer = await compressedBlob.arrayBuffer();
-  return new Uint8Array(compressedArrayBuffer);
 }

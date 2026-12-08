@@ -9,6 +9,16 @@ pbjs.setConfig({
             uid2: ['uid2', 'liveIntentId']
         }
         userIds: [{
+            name: "acxiomRealId",
+            params: {
+                partnerId: "YOUR_PARTNER_ID" // Example Partner ID
+            },
+            storage: {
+                type: "html5",
+                name: "acxiomRealId",
+                expires: 7
+            }
+        }, {
             name: "33acrossId",
             storage: {
                 type: "cookie",
@@ -183,6 +193,18 @@ pbjs.setConfig({
         },
         {
             name: "startioId"
+        },
+        {
+            name: "sevioId",
+            params: {
+                clientId: "your-sevio-client-id"
+            },
+            storage: {
+                type: "cookie&html5",
+                name: "_sevioId",
+                expires: 30,
+                refreshInSeconds: 86400
+            }
         }
         ],
         syncDelay: 5000,

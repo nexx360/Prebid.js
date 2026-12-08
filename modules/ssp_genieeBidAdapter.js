@@ -1,5 +1,5 @@
 import * as utils from '../src/utils.js';
-import { isPlainObject } from '../src/utils.js';
+import { isPlainObject, getWindowTop, getParentWindow } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
@@ -128,7 +128,52 @@ export const buildExtuidQuery = ({ id5, imuId }) => {
   const queryString = params.join('\t');
   if (!queryString) return null;
   return queryString;
-}
+};
+
+/** eids source emitted by modules/imuIdSystem.js for imuid (NOT `ppid.intimatemerger.com`) */
+export const EID_SOURCE_IMUID = 'intimatemerger.com';
+/** eids source emitted by modules/id5IdSystem.js */
+export const EID_SOURCE_ID5 = 'id5-sync.com';
+
+/**
+ * Returns the first non-empty uid among the eids whose `source` matches exactly.
+ * @param {Array<{source: string, uids: Array<{id: string}>}>|undefined} eids
+ * @param {string} source
+ * @returns {string|undefined}
+ */
+export const getUidFromEids = (eids, source) => {
+  if (!Array.isArray(eids)) return undefined;
+  for (const eid of eids) {
+    if (!eid || eid.source !== source || !Array.isArray(eid.uids)) continue;
+    for (const uid of eid.uids) {
+      if (uid && typeof uid.id === 'string' && uid.id !== '') return uid.id;
+    }
+  }
+  return undefined;
+};
+
+/**
+ * Prebid 10 no longer attaches `bid.userId`; user ids live in the ORTB2
+ * location `user.ext.eids`. Read them from `bid.ortb2` (where core FPD and the
+ * userId module write eids) so ids still come through even when the userId
+ * module is not in the build, or when an RTD module / the publisher injects
+ * eids straight into ortb2. Fall back to the `bid.userIdAsEids` alias.
+ * @param {Object} bid
+ * @returns {Array|undefined}
+ */
+const getBidEids = (bid) => utils.deepAccess(bid, 'ortb2.user.ext.eids') || bid.userIdAsEids;
+
+/**
+ * @param {Object} bid
+ * @returns {{id5: string|undefined, imuId: string|undefined}}
+ */
+export const getExtuidIds = (bid) => {
+  const eids = getBidEids(bid);
+  return {
+    id5: getUidFromEids(eids, EID_SOURCE_ID5),
+    imuId: getUidFromEids(eids, EID_SOURCE_IMUID),
+  };
+};
 
 /**
  * Get Floor Price from Prebid Price Floors Module
@@ -165,7 +210,7 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
       ? encodeURIComponentIncludeSingleQuotation(geparameter[GEPARAMS_KEY.GENIEE_CT0])
       : '',
     referer: refererInfo?.ref || encodeURIComponentIncludeSingleQuotation(geparameter[GEPARAMS_KEY.REFERRER]) || '',
-    topframe: window.parent === window.self ? 1 : 0,
+    topframe: getParentWindow(window) === window.self ? 1 : 0,
     cur: currency,
     requestid: bid.bidId,
     ua: navigator.userAgent,
@@ -182,7 +227,7 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
   }
 
   try {
-    if (window.self.toString() !== '[object Window]' || window.parent.toString() !== '[object Window]') {
+    if (window.self.toString() !== '[object Window]' || getParentWindow(window).toString() !== '[object Window]') {
       data.err = '1';
     }
   } catch (e) {}
@@ -247,9 +292,7 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
   }
 
   // imuid, id5
-  const id5 = utils.deepAccess(bid, 'userId.id5id.uid');
-  const imuId = utils.deepAccess(bid, 'userId.imuid');
-  const extuidQuery = buildExtuidQuery({ id5, imuId });
+  const extuidQuery = buildExtuidQuery(getExtuidIds(bid));
   if (extuidQuery) data.extuid = extuidQuery;
 
   // makeUAQuery
@@ -308,8 +351,9 @@ function makeCommonBidResponse(bid, width, height) {
  */
 function makeBannerBidResponse(bid, request) {
   const bidResponse = makeCommonBidResponse(bid, bid.width, bid.height);
+  const topWindow = getWindowTop();
   const loc = encodeURIComponentIncludeSingleQuotation(
-    window.top === window.self ? location.href : window.top.document.referrer
+    topWindow === window.self ? location.href : topWindow.document.referrer
   );
   const beacon = !bid.ib
     ? ''
@@ -436,7 +480,7 @@ export const spec = {
         }
 
         if (syncOptions.pixelEnabled && bid.adm) {
-          const decodedAdm = decodeURIComponent(bid.adm)
+          const decodedAdm = decodeURIComponent(bid.adm);
           const reg = new RegExp('https:\\\\/\\\\/cs.gssprt.jp\\\\/yie\\\\/ld\\\\/mcs\\?([^\\\\"]+)\\\\"', 'g');
           const csQuery = Array.from(decodedAdm.matchAll(reg), (match) => match[1]);
           if (!csQuery.length) {

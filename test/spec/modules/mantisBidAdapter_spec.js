@@ -1,14 +1,12 @@
 import { expect } from 'chai';
 import { spec, storage, sfPostMessage, iframePostMessage } from 'modules/mantisBidAdapter.js';
-import { newBidder } from 'src/adapters/bidderFactory.js';
+import * as utils from 'src/utils.js';
 
 describe('MantisAdapter', function () {
-  const adapter = newBidder(spec);
   const sandbox = sinon.createSandbox();
-  let clock;
 
   beforeEach(function () {
-    clock = sandbox.useFakeTimers();
+    sandbox.useFakeTimers();
   });
 
   afterEach(function () {
@@ -178,6 +176,7 @@ describe('MantisAdapter', function () {
     });
 
     it('detect amp', function () {
+      sandbox.stub(utils, 'getWindowTop').returns({});
       var oldContext = window.context;
 
       window.context = {};

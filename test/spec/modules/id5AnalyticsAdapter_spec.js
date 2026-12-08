@@ -9,7 +9,7 @@ import { getGlobal } from '../../../src/prebidGlobal.js';
 import { enrichEidsRule } from "../../../modules/tcfControl.ts";
 import * as utils from '../../../src/utils.js';
 
-const CONFIG_URL = 'https://api.id5-sync.com/analytics/12349/pbjs';
+const CONFIG_URL = 'https://analytics.id5-tech.io/v1/config/pbjs/12349';
 const INGEST_URL = 'https://test.me/ingest';
 
 describe('ID5 analytics adapter', () => {
@@ -17,7 +17,7 @@ describe('ID5 analytics adapter', () => {
 
   beforeEach(() => {
     // to enforce tcfControl initialization when running in single test mode
-    expect(enrichEidsRule).to.exist
+    expect(enrichEidsRule).to.exist;
     config = {
       options: {
         partnerId: 12349,
@@ -50,6 +50,26 @@ describe('ID5 analytics adapter', () => {
     server.respond();
 
     expect(server.requests).to.have.length(1);
+
+    id5AnalyticsAdapter.disableAnalytics();
+  });
+
+  it('calls the configuration endpoint at the configured URL', () => {
+    const configUrl = 'https://analytics.example.com/some/path';
+    server.respondWith('GET', configUrl, [200,
+      {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*'
+      },
+      `{ "sampling": 0, "ingestUrl": "${INGEST_URL}" }`
+    ]);
+    id5AnalyticsAdapter.enableAnalytics({
+      options: { ...config.options, configUrl }
+    });
+    server.respond();
+
+    expect(server.requests).to.have.length(1);
+    expect(server.requests[0].url).to.equal(configUrl);
 
     id5AnalyticsAdapter.disableAnalytics();
   });
@@ -147,7 +167,7 @@ describe('ID5 analytics adapter', () => {
       // Wait as gzip stream is async, we need to wait until it is processed.  3 requests: config, tcf2Enforcement, auctionEnd
       await waitForRequests(3);
       const eventReq = server.requests[2];
-      if (utils.isGzipCompressionSupported()) {
+      if (await utils.isGzipCompressionSupported()) {
         expect(eventReq.requestHeaders['Content-Encoding']).to.equal('gzip');
         expect(eventReq.requestBody).to.be.instanceof(Uint8Array);
       } else {    // compression is not supported in some test browsers, so we expect the event to be uncompressed.
@@ -176,7 +196,7 @@ describe('ID5 analytics adapter', () => {
 
       const body3 = JSON.parse(server.requests[3].requestBody);
       expect(body3.event).to.equal('bidWon');
-    })
+    });
 
     it('filters unwanted IDs from the events it sends', () => {
       auction.adUnits[0].bids = [{
@@ -508,7 +528,7 @@ describe('ID5 analytics adapter', () => {
         'meta': {
           'advertiserId': 4388779
         }
-      }]
+      }];
       auction.adUnits[0].bids = [{
         'bidder': 'appnexus',
         'userId': {
